@@ -129,6 +129,7 @@ const overrides = new Map([
   // Windows-CI portability: replaced POSIX true/false probes with current_exe()
   // stand-in + present_binary_str()/static_commands() helpers (+29 lines).
   // Tests now pass on windows-latest CI shard without POSIX shell utilities.
+  // +16: resolve_effective_agent_env + global-config readiness wiring (#1448).
   ["src-tauri/src/managed_agents/readiness.rs", 1403],
   // applyWorkspace reposDir parameter plus the validateReposDir binding,
   // threaded through Tauri invokes for configurable repos_dir, plus the
