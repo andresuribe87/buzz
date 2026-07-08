@@ -7945,6 +7945,33 @@ export function maybeInstallE2eTauriMocks() {
         };
       case "mesh_installed_models":
         return mockMeshState.models;
+      case "mesh_model_catalog":
+        return {
+          gpuName: "Mock GPU",
+          vramDisplay: "96 GB",
+          vramGb: 96,
+          recommended: "Qwen3-8B-Q4_K_M",
+          entries: [
+            {
+              name: "Qwen3-8B-Q4_K_M",
+              size: "5.0GB",
+              sizeGb: 5.0,
+              description: "Mock recommended model",
+              fit: "comfortable",
+              installed: true,
+              recommended: true,
+            },
+            {
+              name: "Qwen3-4B-Q4_K_M",
+              size: "2.5GB",
+              sizeGb: 2.5,
+              description: "Mock small model",
+              fit: "comfortable",
+              installed: false,
+              recommended: false,
+            },
+          ],
+        };
       case "mesh_node_status":
         return meshNodeStatus(mockMeshState.nodeState, mockMeshState.nodeMode);
       case "mesh_start_node": {

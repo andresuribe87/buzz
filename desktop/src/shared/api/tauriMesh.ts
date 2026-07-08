@@ -141,6 +141,37 @@ export async function meshInstalledModels(): Promise<MeshModelOption[]> {
   return await invokeTauri<MeshModelOption[]>("mesh_installed_models");
 }
 
+export type MeshModelFit = "comfortable" | "tight" | "tradeoff" | "too_large";
+
+export type MeshCatalogEntry = {
+  /** Catalog name — valid as-is in the model field. */
+  name: string;
+  /** Display size, e.g. "5.0GB". */
+  size: string;
+  sizeGb: number;
+  description: string;
+  fit: MeshModelFit;
+  installed: boolean;
+  recommended: boolean;
+};
+
+export type MeshModelCatalog = {
+  gpuName: string | null;
+  vramDisplay: string;
+  vramGb: number;
+  recommended: string | null;
+  /** Ranked: recommended first, then by fit, then larger first within a fit. */
+  entries: MeshCatalogEntry[];
+};
+
+/**
+ * Hardware-aware curated model catalog for the Share-compute picker.
+ * Works without a running mesh node (hardware survey + HF cache scan).
+ */
+export async function meshModelCatalog(): Promise<MeshModelCatalog> {
+  return await invokeTauri<MeshModelCatalog>("mesh_model_catalog");
+}
+
 export async function meshAgentPreset(
   modelId: string,
 ): Promise<MeshAgentPreset> {

@@ -461,6 +461,17 @@ pub fn mesh_agent_preset(
     mesh_llm::agent_preset(request)
 }
 
+/// Hardware-aware curated model catalog for the Share-compute picker: the
+/// machine's AI memory, a recommended best fit, and every catalog model
+/// ranked by fit with installed-state flags. Runs the hardware survey +
+/// HF-cache scan off the async runtime (both do blocking I/O).
+#[tauri::command]
+pub async fn mesh_model_catalog() -> CmdResult<mesh_llm::MeshModelCatalog> {
+    tokio::task::spawn_blocking(mesh_llm::model_catalog)
+        .await
+        .map_err(|error| format!("mesh catalog task failed: {error}"))
+}
+
 #[cfg(all(test, feature = "mesh-llm"))]
 mod tests {
     use super::*;

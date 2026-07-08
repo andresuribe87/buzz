@@ -9,8 +9,14 @@ import {
   meshStartNode,
   meshStopNode,
   meshInstalledModels,
+  meshModelCatalog,
 } from "@/shared/api/tauriMesh";
-import type { MeshModelOption, MeshNodeStatus } from "@/shared/api/tauriMesh";
+import type {
+  MeshCatalogEntry,
+  MeshModelCatalog,
+  MeshModelOption,
+  MeshNodeStatus,
+} from "@/shared/api/tauriMesh";
 import {
   SettingsOptionGroup,
   SettingsOptionRow,
@@ -59,6 +65,7 @@ export function MeshComputeSettingsCard() {
   const [installedModels, setInstalledModels] = React.useState<
     MeshModelOption[]
   >([]);
+  const [catalog, setCatalog] = React.useState<MeshModelCatalog | null>(null);
   const [modelInput, setModelInput] = React.useState(() =>
     readDraft(MODEL_DRAFT_STORAGE_KEY),
   );
@@ -89,6 +96,23 @@ export function MeshComputeSettingsCard() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: status?.state is the intentional trigger — re-fetch installed models when the node transitions (a fresh start may have downloaded a new model)
   React.useEffect(() => refreshInstalled(), [refreshInstalled, status?.state]);
+
+  // One-shot hardware-aware catalog fetch. Purely additive: when it fails
+  // (stub build, survey error) the card falls back to the free-text field.
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const value = await meshModelCatalog();
+        if (!cancelled) setCatalog(value);
+      } catch {
+        // Non-fatal — picker just doesn't render.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Mirror the running node's modelId back into the field so the card shows
   // what's actually being served, even after a fresh app load.
@@ -207,6 +231,17 @@ export function MeshComputeSettingsCard() {
                 Catalog name, HuggingFace ref, or a local file path.
               </p>
             )}
+            {catalog && catalog.entries.length > 0 ? (
+              <CatalogPicker
+                catalog={catalog}
+                disabled={controlsDisabled}
+                onPick={(name) => {
+                  setModelInput(name);
+                  writeDraft(MODEL_DRAFT_STORAGE_KEY, name);
+                }}
+                selected={modelInput.trim()}
+              />
+            ) : null}
             {installedModels.length > 0 ? (
               <div className="mt-1">
                 <p className="text-sm font-normal text-muted-foreground">
@@ -300,6 +335,105 @@ export function MeshComputeSettingsCard() {
  * `health` matrix to honest copy — no "starting…" stuck forever when mesh
  * is actually downloading weights or has failed.
  */
+const FIT_LABEL: Record<MeshCatalogEntry["fit"], string> = {
+  comfortable: "Fits well",
+  tight: "Tight fit",
+  tradeoff: "Trade-off",
+  too_large: "Too large",
+};
+
+const FIT_CLASS: Record<MeshCatalogEntry["fit"], string> = {
+  comfortable: "text-green-600 dark:text-green-400",
+  tight: "text-amber-600 dark:text-amber-400",
+  tradeoff: "text-orange-600 dark:text-orange-400",
+  too_large: "text-destructive",
+};
+
+/**
+ * Hardware-ranked curated model list (mesh-console's diagnose pattern).
+ * Click a row to fill the model field. Models too large for this machine are
+ * listed but disabled — honest about why, instead of hiding them.
+ */
+function CatalogPicker({
+  catalog,
+  disabled,
+  onPick,
+  selected,
+}: {
+  catalog: MeshModelCatalog;
+  disabled: boolean;
+  onPick: (name: string) => void;
+  selected: string;
+}) {
+  const [expanded, setExpanded] = React.useState(false);
+  // Collapsed: recommended + the next few viable entries. Expanded: all.
+  const visible = expanded ? catalog.entries : catalog.entries.slice(0, 4);
+  return (
+    <div className="mt-1" data-testid="mesh-share-compute-catalog">
+      <p className="text-sm font-normal text-muted-foreground">
+        Suggested for this machine
+        {catalog.gpuName ? ` (${catalog.gpuName}, ` : " ("}
+        {catalog.vramDisplay} AI memory):
+      </p>
+      <ul className="mt-1.5 flex flex-col gap-1">
+        {visible.map((entry) => {
+          const isSelected = entry.name === selected;
+          const tooLarge = entry.fit === "too_large";
+          return (
+            <li key={entry.name}>
+              <button
+                className={cn(
+                  "flex w-full items-baseline gap-2 rounded border px-2 py-1 text-left text-sm",
+                  isSelected
+                    ? "border-primary/60 bg-primary/10"
+                    : "border-border/60 bg-muted/20 hover:bg-muted/40",
+                  "disabled:cursor-not-allowed disabled:opacity-50",
+                )}
+                data-testid={`mesh-catalog-${entry.name}`}
+                disabled={disabled || tooLarge}
+                onClick={() => onPick(entry.name)}
+                title={entry.description}
+                type="button"
+              >
+                <span className="min-w-0 truncate font-medium">
+                  {entry.name}
+                </span>
+                <span className="shrink-0 text-muted-foreground">
+                  {entry.size}
+                </span>
+                <span className={cn("shrink-0", FIT_CLASS[entry.fit])}>
+                  {FIT_LABEL[entry.fit]}
+                </span>
+                {entry.recommended ? (
+                  <span className="shrink-0 rounded bg-primary/15 px-1.5 text-2xs font-medium text-primary">
+                    Recommended
+                  </span>
+                ) : null}
+                {entry.installed ? (
+                  <span className="shrink-0 text-2xs text-muted-foreground">
+                    Installed
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {catalog.entries.length > visible.length || expanded ? (
+        <button
+          className="mt-1 text-sm text-muted-foreground underline hover:text-foreground"
+          onClick={() => setExpanded((v) => !v)}
+          type="button"
+        >
+          {expanded
+            ? "Show fewer"
+            : `Show all ${catalog.entries.length} models`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function StatusLine({ status }: { status: MeshNodeStatus | null }) {
   if (!status) {
     return <p className="text-sm text-muted-foreground">Loading…</p>;

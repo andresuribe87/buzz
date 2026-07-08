@@ -10,6 +10,9 @@ mod discovery;
 pub use discovery::{availability_from_events, mesh_status_filter, owner_ids_from_events};
 use discovery::{device_name_from_status, endpoint_id_from_status, enrich_status_payload_identity};
 
+mod catalog;
+pub use catalog::{model_catalog, MeshModelCatalog};
+
 mod identity;
 pub use identity::ensure_owner_identity;
 

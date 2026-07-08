@@ -541,6 +541,7 @@ pub fn run() {
             mesh_stop_node,
             mesh_node_status,
             mesh_installed_models,
+            mesh_model_catalog,
             mesh_agent_preset,
             update_managed_agent,
             discover_backend_providers,
