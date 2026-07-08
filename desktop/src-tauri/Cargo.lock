@@ -954,6 +954,7 @@ dependencies = [
  "keyring",
  "libc",
  "mesh-llm-client",
+ "mesh-llm-events",
  "mesh-llm-host-runtime",
  "mesh-llm-node",
  "mesh-llm-sdk",

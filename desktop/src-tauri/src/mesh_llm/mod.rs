@@ -19,6 +19,9 @@ pub use identity::ensure_owner_identity;
 mod preset;
 pub use preset::{agent_preset, MeshAgentPreset, MeshAgentPresetRequest};
 
+mod progress;
+pub use progress::install_progress_sink;
+
 use mesh_llm_sdk::{client, serve, EmbeddedNodeHandle, MeshDiscoveryMode, TrustPolicy};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -256,6 +259,29 @@ async fn initialize_mesh_native_runtime() -> anyhow::Result<()> {
         })
 }
 
+/// Pre-download the model (with byte progress through the output sink)
+/// before the node starts. Without this the download happens *inside*
+/// `serve::start()` where the UI can only show a frozen "starting…" state.
+/// Already-installed models return immediately from the cache scan.
+async fn ensure_model_downloaded(model: &str) -> anyhow::Result<()> {
+    let model_owned = model.to_string();
+    let installed = tokio::task::spawn_blocking(move || {
+        let cache = mesh_llm_node::models::default_huggingface_cache_dir();
+        mesh_llm_node::models::scan_installed_models(cache)
+            .iter()
+            .any(|m| m.model_ref.contains(&model_owned))
+    })
+    .await
+    .unwrap_or(false);
+    if installed {
+        return Ok(());
+    }
+    mesh_llm_host_runtime::models::download_model_ref_with_progress_details(model, true)
+        .await
+        .map_err(|error| anyhow::anyhow!("downloading {model} failed: {error}"))?;
+    Ok(())
+}
+
 impl DesktopMeshRuntime {
     pub async fn start(request: StartMeshNodeRequest) -> anyhow::Result<Self> {
         validate_no_leak_request(&request)?;
@@ -265,6 +291,14 @@ impl DesktopMeshRuntime {
             .clone()
             .filter(|value| !value.trim().is_empty());
         let model_name = model_id.clone();
+        // Serve mode downloads weights before the node starts so byte
+        // progress reaches the UI through the output sink; inside
+        // serve::start() the download is invisible.
+        if request.mode == MeshNodeMode::Serve {
+            if let Some(model) = model_id.as_deref() {
+                ensure_model_downloaded(model).await?;
+            }
+        }
         let handle = match request.mode {
             MeshNodeMode::Serve => {
                 let model = model_id

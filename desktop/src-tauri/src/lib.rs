@@ -1,3 +1,7 @@
+// Deep async call chains (mesh ensure→download→start under Tauri command
+// futures) exceed the default query depth when computing layouts.
+#![recursion_limit = "256"]
+
 mod app_state;
 mod archive;
 mod commands;
@@ -257,6 +261,9 @@ pub fn run() {
             // closes the cold-launch hole-punch race.
             #[cfg(feature = "mesh-llm")]
             {
+                // Route mesh-llm's download progress (model weights, runtime)
+                // onto Tauri events so the UI can render real progress.
+                crate::mesh_llm::install_progress_sink(&app_handle);
                 let mesh_app = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
                     crate::mesh_llm::spawn_listener(mesh_app).await;
