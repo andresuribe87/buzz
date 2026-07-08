@@ -15,12 +15,23 @@ pub use preset::{agent_preset, MeshAgentPreset, MeshAgentPresetRequest};
 
 use mesh_llm_sdk::{client, serve, EmbeddedNodeHandle, MeshDiscoveryMode};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 const DEFAULT_MESH_API_PORT: u16 = 9337;
 const DEFAULT_MESH_CONSOLE_PORT: u16 = 3131;
 const MESH_STATUS_KIND: u64 = 30_621;
 const MESH_API_PORT_ENV: &str = "BUZZ_MESH_API_PORT";
 const MESH_CONSOLE_PORT_ENV: &str = "BUZZ_MESH_CONSOLE_PORT";
+/// Opt-in iroh relay tunneling for symmetric-NAT peers. Unset/empty/"0" =
+/// disabled (direct QUIC only — the default). "1" or "default" = enable the
+/// SDK's default iroh relays. Any other value = comma-separated custom iroh
+/// relay URLs. This only affects transport tunneling; mesh presence is NEVER
+/// published to public Nostr relays regardless of this setting (`publish` is
+/// hardcoded false and the Nostr relay list stays empty).
+const MESH_IROH_RELAYS_ENV: &str = "BUZZ_MESH_IROH_RELAYS";
+/// First model load can include a multi-GB download plus Metal warmup; the
+/// SDK default (30s) times out long before that. Matches mesh-console.
+const MESH_STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 const RELAY_MESH_API_KEY_PLACEHOLDER: &str = "buzz-mesh-local";
 /// ACP provider relay-mesh agents run on. Sources of truth for its command +
 /// MCP live in the runtime catalog (`known_acp_runtime_exact`); these are
@@ -203,7 +214,7 @@ pub struct DesktopMeshRuntime {
     model_name: Option<String>,
 }
 
-fn initialize_mesh_native_runtime() -> anyhow::Result<()> {
+async fn initialize_mesh_native_runtime() -> anyhow::Result<()> {
     let cache = mesh_llm_sdk::native_runtime::native_runtime_cache(None)?;
     let installed = cache.installed()?;
     let current = mesh_llm_sdk::native_runtime::CURRENT_MESH_VERSION;
@@ -215,17 +226,19 @@ fn initialize_mesh_native_runtime() -> anyhow::Result<()> {
             "mesh native runtime for MeshLLM {current} is not installed; run `just mesh=1 staging` or `just mesh-e2e-hardware` to prepare it"
         );
     }
-    mesh_llm_host_runtime::initialize_host_runtime().map_err(|error| {
-        anyhow::anyhow!(
-            "mesh native runtime failed to load; run `just mesh=1 staging` or `just mesh-e2e-hardware` to repair it: {error}"
-        )
-    })
+    mesh_llm_host_runtime::initialize_host_runtime()
+        .await
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "mesh native runtime failed to load; run `just mesh=1 staging` or `just mesh-e2e-hardware` to repair it: {error}"
+            )
+        })
 }
 
 impl DesktopMeshRuntime {
     pub async fn start(request: StartMeshNodeRequest) -> anyhow::Result<Self> {
         validate_no_leak_request(&request)?;
-        initialize_mesh_native_runtime()?;
+        initialize_mesh_native_runtime().await?;
         let model_id = request
             .model_id
             .clone()
@@ -240,11 +253,22 @@ impl DesktopMeshRuntime {
                     .model(model)
                     .api_port(mesh_api_port()?)
                     .console_port(mesh_console_port()?)
+                    // No-leak invariants: never publish mesh presence, never
+                    // auto-discover other meshes, no public Nostr relays.
+                    // Iroh relays are transport-only and opt-in (see
+                    // MESH_IROH_RELAYS_ENV); everything else stays closed.
                     .publish(false)
                     .auto_join(false)
-                    .disable_iroh_relays(true)
                     .discovery_mode(MeshDiscoveryMode::Nostr)
+                    .startup_timeout(MESH_STARTUP_TIMEOUT)
                     .console_ui(true);
+                builder = match iroh_relay_mode() {
+                    IrohRelayMode::Disabled => builder.disable_iroh_relays(true),
+                    IrohRelayMode::Default => builder.disable_iroh_relays(false),
+                    IrohRelayMode::Custom(urls) => {
+                        builder.disable_iroh_relays(false).iroh_relays(urls)
+                    }
+                };
                 if let Some(max_vram_gb) = request.max_vram_gb {
                     builder = builder.max_vram_gb(max_vram_gb as f64);
                 }
@@ -257,11 +281,19 @@ impl DesktopMeshRuntime {
                 let mut builder = client::EmbeddedClientConfig::builder()
                     .api_port(mesh_api_port()?)
                     .console_port(mesh_console_port()?)
+                    // Same no-leak invariants as serve mode above.
                     .publish(false)
                     .auto_join(false)
-                    .disable_iroh_relays(true)
                     .discovery_mode(MeshDiscoveryMode::Nostr)
+                    .startup_timeout(MESH_STARTUP_TIMEOUT)
                     .console_ui(true);
+                builder = match iroh_relay_mode() {
+                    IrohRelayMode::Disabled => builder.disable_iroh_relays(true),
+                    IrohRelayMode::Default => builder.disable_iroh_relays(false),
+                    IrohRelayMode::Custom(urls) => {
+                        builder.disable_iroh_relays(false).iroh_relays(urls)
+                    }
+                };
                 if let Some(join_token) = request.join_token.as_deref() {
                     builder = builder.join_token(join_token);
                 }
@@ -353,6 +385,35 @@ fn mesh_port_from_env(name: &str, default: u16) -> anyhow::Result<u16> {
         anyhow::bail!("{name} must be a non-zero TCP port");
     }
     Ok(port)
+}
+
+/// Parsed value of `BUZZ_MESH_IROH_RELAYS` (see the const doc).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum IrohRelayMode {
+    /// Direct QUIC only — no relay servers in the iroh endpoint (default).
+    Disabled,
+    /// Enable iroh's default relay servers for NAT tunneling.
+    Default,
+    /// Enable specific iroh relay URLs.
+    Custom(Vec<String>),
+}
+
+fn iroh_relay_mode() -> IrohRelayMode {
+    iroh_relay_mode_from(std::env::var(MESH_IROH_RELAYS_ENV).ok().as_deref())
+}
+
+fn iroh_relay_mode_from(raw: Option<&str>) -> IrohRelayMode {
+    match raw.map(str::trim) {
+        None | Some("") | Some("0") => IrohRelayMode::Disabled,
+        Some("1") | Some("default") => IrohRelayMode::Default,
+        Some(list) => IrohRelayMode::Custom(
+            list.split(',')
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+    }
 }
 
 fn relay_mesh_api_base_url() -> Result<String, String> {
