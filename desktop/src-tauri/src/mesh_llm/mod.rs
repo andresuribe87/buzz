@@ -22,12 +22,14 @@ const DEFAULT_MESH_CONSOLE_PORT: u16 = 3131;
 const MESH_STATUS_KIND: u64 = 30_621;
 const MESH_API_PORT_ENV: &str = "BUZZ_MESH_API_PORT";
 const MESH_CONSOLE_PORT_ENV: &str = "BUZZ_MESH_CONSOLE_PORT";
-/// Opt-in iroh relay tunneling for symmetric-NAT peers. Unset/empty/"0" =
-/// disabled (direct QUIC only — the default). "1" or "default" = enable the
-/// SDK's default iroh relays. Any other value = comma-separated custom iroh
-/// relay URLs. This only affects transport tunneling; mesh presence is NEVER
-/// published to public Nostr relays regardless of this setting (`publish` is
-/// hardcoded false and the Nostr relay list stays empty).
+/// Iroh relay tunneling for symmetric-NAT peers. Unset/empty/"1"/"default" =
+/// enabled with the SDK's default iroh relays (the default — members connect
+/// regardless of NAT). "0" = disabled (direct QUIC only, for
+/// metadata-conscious deployments). Any other value = comma-separated custom
+/// iroh relay URLs. Relays forward end-to-end encrypted QUIC (ciphertext
+/// only) and are transport-only; mesh presence is NEVER published to public
+/// Nostr relays regardless of this setting (`publish` is hardcoded false and
+/// the Nostr relay list stays empty).
 const MESH_IROH_RELAYS_ENV: &str = "BUZZ_MESH_IROH_RELAYS";
 /// First model load can include a multi-GB download plus Metal warmup; the
 /// SDK default (30s) times out long before that. Matches mesh-console.
@@ -404,8 +406,8 @@ fn iroh_relay_mode() -> IrohRelayMode {
 
 fn iroh_relay_mode_from(raw: Option<&str>) -> IrohRelayMode {
     match raw.map(str::trim) {
-        None | Some("") | Some("0") => IrohRelayMode::Disabled,
-        Some("1") | Some("default") => IrohRelayMode::Default,
+        Some("0") => IrohRelayMode::Disabled,
+        None | Some("") | Some("1") | Some("default") => IrohRelayMode::Default,
         Some(list) => IrohRelayMode::Custom(
             list.split(',')
                 .map(str::trim)

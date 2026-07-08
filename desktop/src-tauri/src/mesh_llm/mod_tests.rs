@@ -66,29 +66,20 @@ fn agent_preset_runs_on_buzz_agent_not_goose() {
 }
 
 #[test]
-fn iroh_relay_mode_defaults_to_disabled() {
-    // The no-leak default: unset, empty, or "0" all mean no iroh relays —
-    // direct QUIC only. This is what release builds ship with.
+fn iroh_relay_mode_defaults_to_enabled() {
+    // Default is ON: unset, empty, "1", and "default" all enable the SDK's
+    // default iroh relays, so members connect regardless of NAT. Relays are
+    // transport-only (ciphertext forwarding) — admission is a separate layer.
     use super::IrohRelayMode;
-    assert_eq!(super::iroh_relay_mode_from(None), IrohRelayMode::Disabled);
+    assert_eq!(super::iroh_relay_mode_from(None), IrohRelayMode::Default);
     assert_eq!(
         super::iroh_relay_mode_from(Some("")),
-        IrohRelayMode::Disabled
+        IrohRelayMode::Default
     );
     assert_eq!(
         super::iroh_relay_mode_from(Some("  ")),
-        IrohRelayMode::Disabled
+        IrohRelayMode::Default
     );
-    assert_eq!(
-        super::iroh_relay_mode_from(Some("0")),
-        IrohRelayMode::Disabled
-    );
-}
-
-#[test]
-fn iroh_relay_mode_opt_in_variants() {
-    use super::IrohRelayMode;
-    // "1" / "default" turn on the SDK's default relay servers.
     assert_eq!(
         super::iroh_relay_mode_from(Some("1")),
         IrohRelayMode::Default
@@ -96,6 +87,16 @@ fn iroh_relay_mode_opt_in_variants() {
     assert_eq!(
         super::iroh_relay_mode_from(Some("default")),
         IrohRelayMode::Default
+    );
+}
+
+#[test]
+fn iroh_relay_mode_opt_out_and_custom() {
+    use super::IrohRelayMode;
+    // "0" is the explicit opt-out for metadata-conscious deployments.
+    assert_eq!(
+        super::iroh_relay_mode_from(Some("0")),
+        IrohRelayMode::Disabled
     );
     // Anything else is a comma-separated custom relay list.
     assert_eq!(
