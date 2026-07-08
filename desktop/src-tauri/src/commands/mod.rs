@@ -20,7 +20,7 @@ mod media;
 mod media_download;
 mod media_transcode;
 #[cfg(feature = "mesh-llm")]
-mod mesh_llm;
+pub(crate) mod mesh_llm;
 mod messages;
 mod notifications;
 mod observer_archive;

@@ -7,6 +7,22 @@ const RELAY_MESH_RUNTIME_NO_TARGET: &str =
 
 pub type CmdResult<T> = Result<T, String>;
 
+/// Resolve the admission roster: mesh owner ids from the relay-signed status
+/// notes (kind:30621). Only members get notes published on a
+/// membership-enforcing relay, so this is the member set. Returns `None`
+/// when the relay can't be queried — callers then start the node without
+/// allowlist enforcement rather than locking out a working mesh because of a
+/// transient relay outage (discovery already failed in that case anyway).
+pub(crate) async fn resolve_trusted_owner_ids(state: &AppState) -> Option<Vec<String>> {
+    match relay::query_relay(state, &[mesh_llm::mesh_status_filter()]).await {
+        Ok(events) => Some(mesh_llm::owner_ids_from_events(&events)),
+        Err(error) => {
+            eprintln!("buzz-mesh: roster query failed; starting without allowlist: {error}");
+            None
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn mesh_availability(
     state: State<'_, AppState>,
@@ -21,8 +37,13 @@ pub async fn mesh_availability(
 pub async fn mesh_start_node(
     app: AppHandle,
     state: State<'_, AppState>,
-    request: mesh_llm::StartMeshNodeRequest,
+    mut request: mesh_llm::StartMeshNodeRequest,
 ) -> CmdResult<mesh_llm::MeshNodeStatus> {
+    // Frontend requests never carry a roster; resolve it here so every
+    // UI-started node enforces the member allowlist.
+    if request.trusted_owner_ids.is_none() {
+        request.trusted_owner_ids = resolve_trusted_owner_ids(&state).await;
+    }
     let mut runtime = state.mesh_llm_runtime.lock().await;
     if runtime.is_some() {
         return Err("mesh node is already running".to_string());
@@ -143,6 +164,7 @@ pub(crate) async fn ensure_client_node_for_model_dial_only(
         model_id: None,
         max_vram_gb: None,
         join_token: Some(addr.to_string()),
+        trusted_owner_ids: resolve_trusted_owner_ids(state).await,
     };
     let mut runtime = state.mesh_llm_runtime.lock().await;
     if runtime.is_some() {
@@ -218,6 +240,7 @@ pub(crate) async fn ensure_client_node_for_model(
         model_id: None,
         max_vram_gb: None,
         join_token: Some(join_token),
+        trusted_owner_ids: resolve_trusted_owner_ids(state).await,
     };
     let mut runtime = state.mesh_llm_runtime.lock().await;
     if runtime.is_some() {
@@ -520,6 +543,7 @@ mod tests {
             model_id: Some(HOSTED_MODEL.to_string()),
             max_vram_gb: None,
             join_token: None,
+            trusted_owner_ids: None,
         })
         .await
         .expect("serve runtime should start");

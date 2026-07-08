@@ -7,13 +7,16 @@ pub(crate) use coordinator::{
 pub use coordinator::{spawn_listener, start_client, MeshCoordinator};
 
 mod discovery;
-pub use discovery::{availability_from_events, mesh_status_filter};
+pub use discovery::{availability_from_events, mesh_status_filter, owner_ids_from_events};
 use discovery::{device_name_from_status, endpoint_id_from_status, enrich_status_payload_identity};
+
+mod identity;
+pub use identity::ensure_owner_identity;
 
 mod preset;
 pub use preset::{agent_preset, MeshAgentPreset, MeshAgentPresetRequest};
 
-use mesh_llm_sdk::{client, serve, EmbeddedNodeHandle, MeshDiscoveryMode};
+use mesh_llm_sdk::{client, serve, EmbeddedNodeHandle, MeshDiscoveryMode, TrustPolicy};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -163,6 +166,14 @@ pub struct StartMeshNodeRequest {
     pub max_vram_gb: Option<u64>,
     #[serde(default)]
     pub join_token: Option<String>,
+    /// Mesh owner ids admitted to this node (the member roster from
+    /// relay-signed status notes). `None` = caller did not resolve a roster
+    /// (tests, direct invocations): the node runs without allowlist
+    /// enforcement, matching an open relay. `Some` = enforce
+    /// `TrustPolicy::Allowlist` over exactly these owners (self is always
+    /// included by the caller).
+    #[serde(default)]
+    pub trusted_owner_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -214,6 +225,11 @@ pub struct DesktopMeshRuntime {
     mode: MeshNodeMode,
     model_id: Option<String>,
     model_name: Option<String>,
+    /// The request this node was started with. Kept so the coordinator can
+    /// detect roster drift (membership changed → trusted owners changed) and
+    /// restart the node with the fresh roster — the SDK's trust store is
+    /// fixed at node start, so a restart is how roster changes take effect.
+    start_request: StartMeshNodeRequest,
 }
 
 async fn initialize_mesh_native_runtime() -> anyhow::Result<()> {
@@ -277,6 +293,18 @@ impl DesktopMeshRuntime {
                 if let Some(join_token) = request.join_token.as_deref() {
                     builder = builder.join_token(join_token);
                 }
+                // Admission: present our owner attestation, and when a member
+                // roster was resolved, admit only those owners. Membership in
+                // the Buzz relay is the source of the roster; possession of a
+                // dial pointer or relay reachability admits nobody.
+                let identity = ensure_owner_identity()?;
+                builder = builder.owner_key(identity.keystore_path.clone());
+                if let Some(owners) = normalized_roster(&request.trusted_owner_ids, &identity) {
+                    builder = builder
+                        .owner_required(true)
+                        .trust_policy(TrustPolicy::Allowlist)
+                        .trust_owners(owners);
+                }
                 serve::start(builder.build()).await?
             }
             MeshNodeMode::Client => {
@@ -299,6 +327,16 @@ impl DesktopMeshRuntime {
                 if let Some(join_token) = request.join_token.as_deref() {
                     builder = builder.join_token(join_token);
                 }
+                // Clients always present their owner attestation so allowlist
+                // enforcing serve nodes can verify and admit them.
+                let identity = ensure_owner_identity()?;
+                builder = builder.owner_key(identity.keystore_path.clone());
+                if let Some(owners) = normalized_roster(&request.trusted_owner_ids, &identity) {
+                    builder = builder
+                        .owner_required(true)
+                        .trust_policy(TrustPolicy::Allowlist)
+                        .trust_owners(owners);
+                }
                 client::start(builder.build()).await?
             }
         };
@@ -308,7 +346,13 @@ impl DesktopMeshRuntime {
             mode: request.mode,
             model_id,
             model_name,
+            start_request: request,
         })
+    }
+
+    /// The request this node was started with (roster drift detection).
+    pub fn start_request(&self) -> &StartMeshNodeRequest {
+        &self.start_request
     }
 
     pub async fn status(&self) -> anyhow::Result<MeshNodeStatus> {
@@ -320,6 +364,9 @@ impl DesktopMeshRuntime {
         let status = self.handle.status().await?;
         let mut payload = status.payload;
         enrich_status_payload_identity(&mut payload, status.invite_token.as_deref());
+        if let Ok(identity) = ensure_owner_identity() {
+            payload["ownerId"] = serde_json::Value::String(identity.owner_id);
+        }
         Ok(payload)
     }
 
@@ -421,6 +468,26 @@ fn iroh_relay_mode_from(raw: Option<&str>) -> IrohRelayMode {
 fn relay_mesh_api_base_url() -> Result<String, String> {
     let port = mesh_api_port().map_err(|error| error.to_string())?;
     Ok(format!("http://127.0.0.1:{port}/v1"))
+}
+
+/// Normalize a resolved roster for allowlist enforcement: sorted, deduped,
+/// and always containing our own owner id (so a solo sharer can dial their
+/// own node and the first member of a fresh relay isn't locked out).
+/// `None` in = `None` out (no roster resolved → no enforcement).
+fn normalized_roster(
+    trusted_owner_ids: &Option<Vec<String>>,
+    identity: &identity::OwnerIdentity,
+) -> Option<Vec<String>> {
+    let ids = trusted_owner_ids.as_ref()?;
+    let mut owners: Vec<String> = ids
+        .iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    owners.push(identity.owner_id.clone());
+    owners.sort();
+    owners.dedup();
+    Some(owners)
 }
 
 fn validate_no_leak_request(request: &StartMeshNodeRequest) -> anyhow::Result<()> {

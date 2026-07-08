@@ -107,3 +107,67 @@ fn iroh_relay_mode_opt_out_and_custom() {
         ])
     );
 }
+
+#[test]
+fn normalized_roster_none_means_no_enforcement() {
+    let identity = super::identity::OwnerIdentity {
+        keystore_path: std::path::PathBuf::from("/tmp/ks.json"),
+        owner_id: "owner-self".to_string(),
+    };
+    assert_eq!(super::normalized_roster(&None, &identity), None);
+}
+
+#[test]
+fn normalized_roster_always_includes_self_and_dedupes() {
+    let identity = super::identity::OwnerIdentity {
+        keystore_path: std::path::PathBuf::from("/tmp/ks.json"),
+        owner_id: "owner-self".to_string(),
+    };
+    // Empty roster (fresh relay, nobody published yet) still admits self —
+    // otherwise the first sharer locks themselves out.
+    assert_eq!(
+        super::normalized_roster(&Some(vec![]), &identity),
+        Some(vec!["owner-self".to_string()])
+    );
+    // Dedup + trim + sorted, self merged in.
+    assert_eq!(
+        super::normalized_roster(
+            &Some(vec![
+                "owner-b".to_string(),
+                " owner-a ".to_string(),
+                "owner-b".to_string(),
+                "".to_string(),
+                "owner-self".to_string(),
+            ]),
+            &identity
+        ),
+        Some(vec![
+            "owner-a".to_string(),
+            "owner-b".to_string(),
+            "owner-self".to_string(),
+        ])
+    );
+}
+
+fn signed_status_event(content: serde_json::Value) -> nostr::Event {
+    let keys = nostr::Keys::generate();
+    nostr::EventBuilder::new(nostr::Kind::Custom(30_621), content.to_string())
+        .sign_with_keys(&keys)
+        .expect("test event signs")
+}
+
+#[test]
+fn owner_ids_from_events_collects_sorted_deduped_roster() {
+    let events = vec![
+        signed_status_event(json!({ "ownerId": "owner-b", "serveTargets": [] })),
+        signed_status_event(json!({ "owner_id": "owner-a" })), // snake_case accepted
+        signed_status_event(json!({ "ownerId": "owner-b" })),  // duplicate
+        signed_status_event(json!({ "serveTargets": [] })),    // pre-upgrade note: no owner id
+        signed_status_event(json!({ "ownerId": "" })),         // empty filtered
+    ];
+    assert_eq!(
+        super::owner_ids_from_events(&events),
+        vec!["owner-a".to_string(), "owner-b".to_string()]
+    );
+    assert_eq!(super::owner_ids_from_events(&[]), Vec::<String>::new());
+}
