@@ -79,8 +79,8 @@ fn persona(id: &str, runtime: Option<&str>, prompt: &str) -> PersonaRecord {
 fn hash_is_deterministic() {
     let rec = record();
     assert_eq!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&rec, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -101,8 +101,8 @@ fn materializing_runtime_keeps_hash_stable() {
     post.runtime = Some("goose".into());
 
     assert_eq!(
-        spawn_config_hash(&pre, &personas, "wss://ws.example"),
-        spawn_config_hash(&post, &personas, "wss://ws.example")
+        spawn_config_hash(&pre, &personas, "wss://ws.example", &Default::default()),
+        spawn_config_hash(&post, &personas, "wss://ws.example", &Default::default())
     );
 }
 
@@ -114,8 +114,8 @@ fn record_env_var_edit_changes_hash() {
         .env_vars
         .insert("SOME_KEY".into(), "some-value".into());
     assert_ne!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -125,8 +125,8 @@ fn record_prompt_edit_changes_hash() {
     let mut edited = record();
     edited.system_prompt = Some("Edited prompt.".into());
     assert_ne!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -139,8 +139,8 @@ fn persona_runtime_edit_changes_hash() {
     let before = [persona("pers", Some("goose"), "prompt")];
     let after = [persona("pers", Some("claude"), "prompt")];
     assert_ne!(
-        spawn_config_hash(&rec, &before, "wss://ws.example"),
-        spawn_config_hash(&rec, &after, "wss://ws.example")
+        spawn_config_hash(&rec, &before, "wss://ws.example", &Default::default()),
+        spawn_config_hash(&rec, &after, "wss://ws.example", &Default::default())
     );
 }
 
@@ -154,8 +154,8 @@ fn persona_prompt_edit_changes_hash() {
     let before = [persona("pers", Some("goose"), "old prompt")];
     let after = [persona("pers", Some("goose"), "new prompt")];
     assert_ne!(
-        spawn_config_hash(&rec, &before, "wss://ws.example"),
-        spawn_config_hash(&rec, &after, "wss://ws.example")
+        spawn_config_hash(&rec, &before, "wss://ws.example", &Default::default()),
+        spawn_config_hash(&rec, &after, "wss://ws.example", &Default::default())
     );
 }
 
@@ -166,8 +166,8 @@ fn workspace_relay_change_trips_hash_for_blank_record_relay() {
     let mut rec = record();
     rec.relay_url = String::new();
     assert_ne!(
-        spawn_config_hash(&rec, &[], "wss://relay-a.example"),
-        spawn_config_hash(&rec, &[], "wss://relay-b.example")
+        spawn_config_hash(&rec, &[], "wss://relay-a.example", &Default::default()),
+        spawn_config_hash(&rec, &[], "wss://relay-b.example", &Default::default())
     );
 }
 
@@ -177,8 +177,8 @@ fn workspace_relay_change_ignored_for_pinned_record_relay() {
     // a workspace relay change must NOT badge a pinned agent.
     let rec = record();
     assert_eq!(
-        spawn_config_hash(&rec, &[], "wss://relay-a.example"),
-        spawn_config_hash(&rec, &[], "wss://relay-b.example")
+        spawn_config_hash(&rec, &[], "wss://relay-a.example", &Default::default()),
+        spawn_config_hash(&rec, &[], "wss://relay-b.example", &Default::default())
     );
 }
 
@@ -189,8 +189,8 @@ fn respond_to_allowlist_edit_changes_hash() {
     edited.respond_to = RespondTo::Allowlist;
     edited.respond_to_allowlist = vec!["a".repeat(64)];
     assert_ne!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -202,8 +202,8 @@ fn allowlist_ignored_when_mode_is_not_allowlist() {
     let mut edited = record();
     edited.respond_to_allowlist = vec!["a".repeat(64)];
     assert_eq!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -220,8 +220,8 @@ fn allowlist_normalization_equivalent_edits_do_not_change_hash() {
         "a".repeat(64),                  // duplicate
     ];
     assert_eq!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -233,8 +233,8 @@ fn allowlist_content_edit_still_changes_hash() {
     let mut edited = rec.clone();
     edited.respond_to_allowlist = vec!["b".repeat(64)];
     assert_ne!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -247,8 +247,8 @@ fn explicit_default_max_turn_duration_does_not_change_hash() {
     edited.max_turn_duration_seconds =
         Some(crate::managed_agents::types::DEFAULT_AGENT_MAX_TURN_DURATION_SECONDS);
     assert_eq!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -258,8 +258,8 @@ fn non_default_max_turn_duration_changes_hash() {
     let mut edited = record();
     edited.max_turn_duration_seconds = Some(42);
     assert_ne!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -271,8 +271,8 @@ fn explicit_default_toolsets_do_not_change_hash() {
     let mut edited = record();
     edited.mcp_toolsets = Some(crate::managed_agents::types::DEFAULT_MCP_TOOLSETS.to_string());
     assert_eq!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -282,8 +282,8 @@ fn non_default_toolsets_change_hash() {
     let mut edited = record();
     edited.mcp_toolsets = Some("default,canvas".to_string());
     assert_ne!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
 
@@ -298,7 +298,7 @@ fn non_spawn_bookkeeping_fields_do_not_change_hash() {
     edited.last_started_at = Some("later".into());
     edited.last_exit_code = Some(0);
     assert_eq!(
-        spawn_config_hash(&rec, &[], "wss://ws.example"),
-        spawn_config_hash(&edited, &[], "wss://ws.example")
+        spawn_config_hash(&rec, &[], "wss://ws.example", &Default::default()),
+        spawn_config_hash(&edited, &[], "wss://ws.example", &Default::default())
     );
 }
